@@ -1,0 +1,71 @@
+# HTTP (80) — нужен для выдачи ACME-челленджей и для dev-режима (ngrok)
+server {
+    listen 80;
+    server_name ${DOMAIN};
+
+    # Для Let's Encrypt (сертификаты)
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    # API
+    location /api/ {
+        proxy_pass http://api:8000/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # Webhook бота
+    location /bot/webhook {
+        proxy_pass http://bot:8081/webhook;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Пробрасываем заголовок секрета от Telegram (должен дойти до бота)
+        proxy_set_header X-Telegram-Bot-Api-Secret-Token $http_x_telegram_bot_api_secret_token;
+    }
+
+    # WebApp статика
+    location /wa/ {
+        alias /var/www/wa/;
+        try_files $uri $uri/ =404;
+    }
+}
+
+## ========================
+## HTTPS (443) — отключено для dev/ngrok
+## Включить, когда будут реальные сертификаты Let's Encrypt
+##
+# server {
+#     listen 443 ssl http2;
+#     server_name ${DOMAIN};
+#
+#     client_max_body_size 20m;
+#
+#     ssl_certificate /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
+#     ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
+#
+#     ssl_protocols TLSv1.2 TLSv1.3;
+#     ssl_ciphers HIGH:!aNULL:!MD5;
+#
+#     location /api/ {
+#         proxy_pass http://api:8000/;
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#     }
+#
+#     location /bot/webhook {
+#         proxy_pass http://bot:8081/webhook;
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Telegram-Bot-Api-Secret-Token $http_x_telegram_bot_api_secret_token;
+#     }
+#
+#     location /wa/ {
+#         alias /var/www/wa/;
+#         try_files $uri $uri/ =404;
+#     }
+# }

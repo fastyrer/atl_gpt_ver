@@ -1,0 +1,16 @@
+cat >> .gitignore << 'EOF'
+# secrets
+.env
+.ngrok2/
+
+# nginx certs
+nginx/ssl/
+
+# python
+__pycache__/
+*.pyc
+
+# local venvs
+services/api/.venv/
+services/bot/.venv/
+EOF
