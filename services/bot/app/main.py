@@ -1,19 +1,18 @@
 import logging
+import asyncio
 from logging.config import dictConfig
-from aiohttp import web
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
 from aiogram.types import Message
-from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiogram.client.default import DefaultBotProperties
-
 import redis.asyncio as aioredis
 from aiogram.fsm.storage.redis import RedisStorage, DefaultKeyBuilder
+from aiohttp import web
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 
 
-# ---------- Логирование ----------
+# --- Логирование ---
 def setup_json_logging():
     dictConfig({
         "version": 1,
@@ -34,14 +33,15 @@ def setup_json_logging():
     })
 
 
-# ---------- Настройки ----------
+# --- Настройки ---
 class Settings(BaseSettings):
     APP_ENV: str = "dev"
+    DOMAIN: str
     BOT_TOKEN: str
-    WEBHOOK_URL: str
-    WEBHOOK_SECRET: str
+    BOT_MODE: str = "polling"  # polling или webhook
+    WEBHOOK_URL: str = ""
+    WEBHOOK_SECRET: str = ""
     REDIS_URL: str = "redis://redis:6379/0"
-
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
@@ -50,7 +50,7 @@ setup_json_logging()
 logger = logging.getLogger("bot")
 
 
-# ---------- Bot и Dispatcher ----------
+# --- Bot и Dispatcher ---
 bot = Bot(
     token=settings.BOT_TOKEN,
     default=DefaultBotProperties(parse_mode="HTML")
@@ -66,68 +66,62 @@ async def create_dispatcher():
     async def start(message: Message):
         await message.answer("Привет! Я живой. /start работает ✅")
 
-    @dp.channel_post()
-    async def on_channel_post(message: Message):
-        logger.info("channel_post", extra={
-            "chat_id": message.chat.id,
-            "title": message.chat.title,
-            "text": (message.text or "")[:200]
-        })
-
     @dp.message(F.text)
-    async def echo_chat_id(message: Message):
+    async def whereami(message: Message):
         if message.text.strip().lower() == "/whereami":
             await message.answer(f"chat_id: <code>{message.chat.id}</code>")
 
     return dp
 
 
-# ---------- Startup / Shutdown ----------
-async def on_startup(app: web.Application):
-    dp: Dispatcher = app["dp"]
+# --- Webhook ---
+async def run_webhook():
+    dp = await create_dispatcher()
+    app = web.Application()
+    app["dp"] = dp
+
+    async def health(request):
+        return web.json_response({"status": "ok"})
+    app.router.add_get("/health", health)
+
+    SimpleRequestHandler(
+        dispatcher=dp,
+        bot=bot,
+        secret_token=settings.WEBHOOK_SECRET
+    ).register(app, path="/webhook")
+
+    setup_application(app, dp, bot=bot)
+
     await bot.set_webhook(
         settings.WEBHOOK_URL,
         secret_token=settings.WEBHOOK_SECRET,
         drop_pending_updates=True,
         allowed_updates=dp.resolve_used_update_types(),
     )
-    logger.info("Webhook set", extra={"url": settings.WEBHOOK_URL})
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", 8081)
+    logger.info(f"Webhook listening on 0.0.0.0:8081 -> {settings.WEBHOOK_URL}")
+    await site.start()
+
+    while True:
+        await asyncio.sleep(3600)
 
 
-async def on_shutdown(app: web.Application):
-    await bot.delete_webhook(drop_pending_updates=False)
-    logger.info("Webhook deleted")
-
-
-# ---------- Создание приложения ----------
-async def app_factory():
+# --- Polling ---
+async def run_polling():
     dp = await create_dispatcher()
-
-    web_app = web.Application()
-    web_app["dp"] = dp
-
-    web_app.on_startup.append(on_startup)
-    web_app.on_shutdown.append(on_shutdown)
-
-    # health check
-    async def health(request):
-        return web.json_response({"status": "ok"})
-    web_app.router.add_get("/health", health)
-
-    # webhook endpoint
-    SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=settings.WEBHOOK_SECRET).register(
-        web_app, path="/webhook"
-    )
-    setup_application(web_app, dp, bot=bot)
-
-    return web_app
+    logger.info("Starting bot in polling mode...")
+    await dp.start_polling(bot)
 
 
-# ---------- Точка входа ----------
 def main():
-    import asyncio
-    app = asyncio.run(app_factory())
-    web.run_app(app, host="0.0.0.0", port=8081)
+    if settings.BOT_MODE == "webhook":
+        asyncio.run(run_webhook())
+    else:
+        asyncio.run(run_polling())
+
 
 if __name__ == "__main__":
     main()
