@@ -10,9 +10,10 @@ services:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 5
+      start_period: 30s
 
   redis:
     image: redis:7-alpine
@@ -43,6 +44,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 30s
 
   bot:
     build: ./services/bot
@@ -59,8 +61,10 @@ services:
     image: nginx:1.25-alpine
     container_name: app_nginx
     depends_on:
-      - api
-      - bot
+      api:
+        condition: service_healthy
+      bot:
+        condition: service_started
     ports:
       - "80:80"
       - "443:443"

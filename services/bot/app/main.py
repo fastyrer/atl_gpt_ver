@@ -74,24 +74,30 @@ async def create_dispatcher():
     return dp
 
 
-# --- Webhook ---
+# --- Webhook режим ---
 async def run_webhook():
+    logger.info("Creating dispatcher...")
     dp = await create_dispatcher()
+    logger.info("Dispatcher created. Setting up webhook server...")
+
+    # Создаем веб-приложение aiohttp
     app = web.Application()
     app["dp"] = dp
 
+    # Добавляем health-check эндпоинт
     async def health(request):
         return web.json_response({"status": "ok"})
     app.router.add_get("/health", health)
 
+    # Регистрируем обработчик вебхуков
     SimpleRequestHandler(
         dispatcher=dp,
         bot=bot,
         secret_token=settings.WEBHOOK_SECRET
     ).register(app, path="/webhook")
 
+    # Устанавливаем вебхук в Telegram
     setup_application(app, dp, bot=bot)
-
     await bot.set_webhook(
         settings.WEBHOOK_URL,
         secret_token=settings.WEBHOOK_SECRET,
@@ -99,29 +105,33 @@ async def run_webhook():
         allowed_updates=dp.resolve_used_update_types(),
     )
 
+    # Запускаем веб-сервер, который будет работать вечно
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", 8081)
     logger.info(f"Webhook listening on 0.0.0.0:8081 -> {settings.WEBHOOK_URL}")
     await site.start()
 
+    # Этот цикл будет держать процесс живым
     while True:
         await asyncio.sleep(3600)
 
 
-# --- Polling ---
+# --- Polling режим ---
 async def run_polling():
+    logger.info("Creating dispatcher...")
     dp = await create_dispatcher()
-    logger.info("Starting bot in polling mode...")
+    logger.info("Dispatcher created. Starting polling...")
     await dp.start_polling(bot)
 
 
+# --- Точка входа ---
 def main():
+    logger.info(f"Starting bot in '{settings.BOT_MODE}' mode.")
     if settings.BOT_MODE == "webhook":
         asyncio.run(run_webhook())
     else:
         asyncio.run(run_polling())
-
 
 if __name__ == "__main__":
     main()
