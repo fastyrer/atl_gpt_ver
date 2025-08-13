@@ -1,41 +1,26 @@
-import os
 from logging.config import fileConfig
 from sqlalchemy import engine_from_config, pool
 from alembic import context
+import os
 
-# импортируем Base и модели, чтобы Alembic видел метаданные таблиц
 from app.db import Base
 from app import models  # noqa
 
-# это цель для автогенерации миграций
-target_metadata = Base.metadata
-
-# получаем конфигурацию из alembic.ini
 config = context.config
-
-# --- Настройка URL для базы данных ---
-# Alembic работает в синхронном режиме, поэтому нам нужен СИНХРОННЫЙ драйвер (psycopg2)
-# Сначала пытаемся взять специальную переменную DATABASE_URL_SYNC
-db_url = os.getenv("DATABASE_URL_SYNC")
-
-# Если ее нет, берем основную DATABASE_URL и меняем asyncpg на psycopg2
-if not db_url:
-    db_url = os.getenv("DATABASE_URL", "").replace("postgresql+asyncpg", "postgresql+psycopg2")
-
-# Устанавливаем URL в конфигурацию Alembic
-if db_url:
-    config.set_main_option("sqlalchemy.url", db_url)
-else:
-    raise ValueError("DATABASE_URL or DATABASE_URL_SYNC is not set in environment variables")
-
-
-# Загружаем конфигурацию логирования из alembic.ini
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+target_metadata = Base.metadata
+
+db_url = os.getenv("DATABASE_URL_SYNC") or os.getenv("DATABASE_URL", "").replace(
+    "postgresql+asyncpg", "postgresql+psycopg2"
+)
+if db_url:
+    config.set_main_option("sqlalchemy.url", db_url)
+else:
+    raise ValueError("DATABASE_URL or DATABASE_URL_SYNC must be set")
 
 def run_migrations_offline() -> None:
-    """Запуск миграций в 'offline' режиме."""
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
         url=url,
@@ -43,27 +28,19 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
-
     with context.begin_transaction():
         context.run_migrations()
 
-
 def run_migrations_online() -> None:
-    """Запуск миграций в 'online' режиме."""
     connectable = engine_from_config(
         config.get_section(config.config_ini_section),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
-
     with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
-
+        context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()
-
 
 if context.is_offline_mode():
     run_migrations_offline()

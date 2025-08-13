@@ -1,7 +1,93 @@
 <!doctype html>
-<html>
-  <head><meta charset="utf-8"><title>WebApp</title></head>
-  <body>
-    <h1>It works</h1>
-  </body>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Atlant — Отчёт</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto; background: #0f172a; color: #e2e8f0; margin: 0; }
+    .wrap { max-width: 720px; margin: 32px auto; padding: 24px; background: #111827; border-radius: 12px; }
+    h1 { margin-top: 0; font-size: 22px; }
+    label { display:block; margin:12px 0 6px; }
+    input, select, textarea { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0b1220; color: #e2e8f0; }
+    button { margin-top: 16px; padding: 12px 16px; border: 0; border-radius: 10px; background: #0284c7; color: #fff; font-weight: 600; cursor: pointer; width: 100%; }
+    .muted { color: #94a3b8; font-size: 12px; margin-top: 8px; }
+    .ok { color: #22c55e; margin-top: 12px; }
+    .err { color: #ef4444; margin-top: 12px; }
+    .note { background:#0b1328; border:1px dashed #334155; padding:10px 12px; border-radius:8px; margin-bottom:12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Отправка отчёта</h1>
+    <div id="note" class="note" style="display:none;"></div>
+    <form id="form">
+      <input type="hidden" name="init_data" id="init_data" />
+
+      <label>Тип отчёта</label>
+      <select name="report_type" id="report_type">
+        <option value="z">Z-отчёт (фото)</option>
+        <option value="file">Файл (документ)</option>
+        <option value="text">Текст</option>
+      </select>
+
+      <label>Текст (опционально)</label>
+      <textarea name="text" id="text" rows="4" placeholder="Комментарий, заявка и т.п."></textarea>
+
+      <label>Файл (фото/документ)</label>
+      <input type="file" name="file" id="file" />
+
+      <div class="muted">Файл и текст будут отправлены в канал вашего департамента.</div>
+      <button type="submit">Отправить</button>
+      <div id="msg"></div>
+    </form>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp || null;
+    const note = document.getElementById('note');
+    document.addEventListener('DOMContentLoaded', () => {
+      if (tg) {
+        tg.expand();
+        document.getElementById('init_data').value = tg.initData || '';
+        note.style.display = 'block';
+        note.textContent = 'Открыто как Telegram WebApp. Можно отправлять отчёт.';
+      } else {
+        note.style.display = 'block';
+        note.textContent = 'Страница открыта вне Telegram. Для отправки отчёта откройте её из кнопки в боте.';
+      }
+    });
+
+    document.getElementById('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('msg');
+      msg.textContent = '';
+
+      const fd = new FormData();
+      fd.append('init_data', document.getElementById('init_data').value);
+      fd.append('report_type', document.getElementById('report_type').value);
+      fd.append('text', document.getElementById('text').value || '');
+      const file = document.getElementById('file').files[0];
+      if (file) fd.append('file', file);
+
+      try {
+        const res = await fetch('/api/webapp/report', { method: 'POST', body: fd });
+        const data = await res.json().catch(()=> ({}));
+        if (res.ok && data.ok) {
+          msg.className = 'ok';
+          msg.textContent = '✅ Отправлено';
+          tg?.HapticFeedback?.notificationOccurred('success');
+        } else {
+          msg.className = 'err';
+          msg.textContent = 'Ошибка: ' + (data.detail || res.status);
+          tg?.HapticFeedback?.notificationOccurred('error');
+        }
+      } catch (err) {
+        msg.className = 'err';
+        msg.textContent = 'Сеть недоступна: ' + err;
+      }
+    });
+  </script>
+</body>
 </html>

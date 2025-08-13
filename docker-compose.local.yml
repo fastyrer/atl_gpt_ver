@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -12,9 +10,10 @@ services:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 5
+      start_period: 30s
 
   redis:
     image: redis:7-alpine
@@ -27,24 +26,30 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+      start_period: 30s
 
   api:
-    build: ./services/api
+    build:
+      context: .
+      dockerfile: api.Dockerfile
     container_name: app_api
     env_file: .env
+    volumes:
+      - ./services/api:/app
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    expose:
-      - "8000"
+    ports:
+      - "8000:8000"
     command: ["sh", "./start.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/api/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 30s
 
   bot:
     build: ./services/bot
@@ -53,20 +58,24 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    expose:
-      - "8081"
+      api:
+        condition: service_healthy
+    volumes:
+      - ./services/bot/app:/app/app
     command: ["python", "-m", "app.main"]
 
   nginx:
     image: nginx:1.25-alpine
     container_name: app_nginx
     depends_on:
-      - api
-      - bot
+      api:
+        condition: service_healthy
+      bot:
+        condition: service_started
     ports:
       - "80:80"
     volumes:
-      - ./nginx/conf.d/app.conf.template:/etc/nginx/templates/app.conf.template:ro
+      - ./nginx/dev-conf.d:/etc/nginx/conf.d:ro
       - ./webapp:/var/www/wa:ro
     env_file:
       - .env

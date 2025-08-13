@@ -6,18 +6,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
 
+# deps
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY alembic.ini .
-COPY start.sh .
+# код + алембик
+COPY . .
+
 RUN chmod +x start.sh
 
-COPY app ./app
-COPY migrations ./migrations
-
 EXPOSE 8000
-
 CMD ["sh", "./start.sh"]
