@@ -1,16 +1,38 @@
-cat >> .gitignore << 'EOF'
-# secrets
+# Секреты и локальная конфигурация
 .env
-.ngrok2/
+.env.*
 
-# nginx certs
-nginx/ssl/
-
-# python
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.so
+.Python
+env/
+venv/
+pip-log.txt
+pip-delete-this-directory.txt
 
-# local venvs
-services/api/.venv/
-services/bot/.venv/
-EOF
+# Docker-тома
+postgres/
+redis/
+certbot/
+
+# SSL/TLS-сертификаты
+nginx/ssl/
+services/nginx/certs/
+services/nginx/letsencrypt/
+
+# Временные файлы и бэкапы
+*.bak.*
+*.patched
+*.py.orig
+*.sh.orig
+*.swp
+
+# Временные скрипты (опционально, можно добавить)
+apply_*.py
+fix_*.py
+quick_fix_*.py
+
+# macOS
+.DS_Store

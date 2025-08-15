@@ -62,6 +62,29 @@ def normalize_phone(phone: str) -> str:
         digits = "7" + digits
     return digits
 
+def compose_fio_from_init_user(user_obj: dict) -> str:
+    try:
+        first = (user_obj.get("first_name") or "").strip()
+        last = (user_obj.get("last_name") or "").strip()
+        fio = " ".join(p for p in (first, last) if p).strip()
+        if not fio:
+            username = user_obj.get("username")
+        if username:
+            fio = f"@{username}"
+        return fio or "—"
+    except Exception:
+        return "—"
+
+def _parse_admins(raw: str) -> set[int]:
+    out: set[int] = set()
+    for part in re.split(r"[,\s;]+", raw or ""):
+        part = part.strip()
+        if part.isdigit():
+            out.add(int(part))
+    return out
+
+MASTER_ADMINS: set[int] = _parse_admins(os.getenv("SUPER_ADMIN_IDS", ""))
+
 async def require_full_admin(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -74,12 +97,18 @@ async def require_full_admin(
     except ValueError:
         raise HTTPException(status_code=400, detail="Bad admin header")
 
+    # 1) Мастер‑ключ: всегда пропускаем
+    if admin_id_int in MASTER_ADMINS:
+        return admin_id_int
+
+    # 2) Bootstrap: если full_admin в базе ещё нет — пропускаем
     total_full = await session.scalar(
         select(func.count()).select_from(User).where(User.role == Role.full_admin)
     )
     if total_full == 0 and ALLOW_BOOTSTRAP_FULL_ADMIN:
         return admin_id_int
 
+    # 3) Обычная проверка: пользователь с такой tg_id и ролью full_admin существует?
     user = await session.scalar(
         select(User).where(User.telegram_id == admin_id_int, User.role == Role.full_admin)
     )
@@ -111,6 +140,7 @@ def tg_verify_webapp_initdata(init_data: str, bot_token: str) -> Tuple[bool, Opt
         logger.error(f"verify init_data failed: {e}")
         return False, None
 
+# ===== Схемы =====
 class UserCheck(BaseModel):
     telegram_id: int
     phone_number: str
@@ -125,9 +155,6 @@ class AdminUserCreate(BaseModel):
     phone_number: str
     department_slug: str
     role: str = "user"
-
-class DepartmentPatch(BaseModel):
-    tg_channel_id: int
 
 class DepartmentCreate(BaseModel):
     slug: str
@@ -158,6 +185,7 @@ class ReminderUser(BaseModel):
     telegram_id: int
     role: str
 
+# ===== Departments =====
 @app.get("/api/departments")
 async def list_departments(session: AsyncSession = Depends(get_session)):
     res = await session.execute(select(Department))
@@ -174,10 +202,52 @@ async def get_department(slug: str, session: AsyncSession = Depends(get_session)
         raise HTTPException(status_code=404, detail="Department not found")
     return DepartmentOut(id=d.id, slug=d.slug, name=d.name, tg_channel_id=d.tg_channel_id).model_dump()
 
+# Создать департамент
+@app.post("/api/admin/departments")
+async def admin_create_department(
+    data: DepartmentCreate,
+    session: AsyncSession = Depends(get_session),
+    admin_id: int = Depends(require_full_admin),
+):
+    slug = data.slug.strip().lower()
+    if not re.fullmatch(r"[a-z0-9_-]{2,32}", slug):
+        raise HTTPException(status_code=400, detail="Bad slug")
+    exists_dep = await session.scalar(select(Department).where(Department.slug == slug))
+    if exists_dep:
+        exists_dep.name = data.name
+        if data.tg_channel_id is not None:
+            exists_dep.tg_channel_id = data.tg_channel_id
+        await session.commit()
+        return {"ok": True, "id": exists_dep.id, "slug": exists_dep.slug}
+
+    dep = Department(slug=slug, name=data.name, tg_channel_id=data.tg_channel_id)
+    session.add(dep)
+    await session.commit()
+    return {"ok": True, "id": dep.id, "slug": dep.slug}
+
+# Привязать канал к департаменту (рабочий маршрут)
+class SetChannelIn(BaseModel):
+    slug: str
+    tg_channel_id: int
+
+@app.post("/api/admin/departments/set_channel")
+async def set_department_channel(
+    payload: SetChannelIn,
+    session: AsyncSession = Depends(get_session),
+    admin_id: int = Depends(require_full_admin),
+):
+    result = await session.execute(select(Department).where(Department.slug == payload.slug))
+    dept = result.scalar_one_or_none()
+    if not dept:
+        raise HTTPException(status_code=404, detail="Department not found")
+    dept.tg_channel_id = payload.tg_channel_id
+    await session.commit()
+    return {"ok": True, "slug": dept.slug, "tg_channel_id": dept.tg_channel_id}
+
+# ===== Users =====
 @app.post("/api/users/check")
 async def check_user(payload: UserCheck, session: AsyncSession = Depends(get_session)):
     phone = normalize_phone(payload.phone_number)
-
     res = await session.execute(
         select(User, Department)
         .join(Department, User.department_id == Department.id, isouter=True)
@@ -317,9 +387,11 @@ async def admin_delete_user_by_phone(
     user = await session.scalar(select(User).where(User.phone_number == norm))
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    await session.execute(delete(User).where(User.id == user.id))
+    tg_id = user.telegram_id
+    uid = user.id
+    await session.execute(delete(User).where(User.id == uid))
     await session.commit()
-    return {"ok": True, "deleted_id": user.id, "telegram_id": user.telegram_id}
+    return {"ok": True, "deleted_id": uid, "telegram_id": tg_id}
 
 @app.patch("/api/admin/users/role_by_phone")
 async def admin_set_role_by_phone(
@@ -339,6 +411,7 @@ async def admin_set_role_by_phone(
     await session.commit()
     return {"ok": True, "id": user.id, "role": user.role.value}
 
+# ===== Reports =====
 @app.post("/api/reports")
 async def create_report(data: ReportCreate, session: AsyncSession = Depends(get_session)):
     r = Report(
@@ -352,6 +425,7 @@ async def create_report(data: ReportCreate, session: AsyncSession = Depends(get_
     await session.commit()
     return {"ok": True, "id": r.id}
 
+# ===== Reminders =====
 @app.get("/api/admin/reminders/pending/{slug}")
 async def reminder_pending(
     slug: str,
@@ -391,6 +465,7 @@ async def reminder_pending(
     ]
     return {"ok": True, "department_slug": slug, "since": since, "count": len(items), "users": items}
 
+# ===== WebApp =====
 @app.post("/api/webapp/report")
 async def webapp_report(
     init_data: str = Form(...),
@@ -407,6 +482,16 @@ async def webapp_report(
     if not ok or not tg_id:
         raise HTTPException(status_code=403, detail="Bad init data")
 
+    fio = "—"
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        user_json = pairs.get("user")
+        if user_json:
+            user_init = json.loads(unquote_plus(user_json))
+            fio = compose_fio_from_init_user(user_init)
+    except Exception:
+        pass
+
     res = await session.execute(
         select(User, Department)
         .join(Department, User.department_id == Department.id, isouter=True)
@@ -420,8 +505,13 @@ async def webapp_report(
     if not channel_id:
         raise HTTPException(status_code=400, detail="Department channel is not configured")
 
-    caption = f"WebApp отчёт. UserID: {user.id}\nВремя: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')}"
-
+    caption = (
+        "WebApp отчёт.\n"
+        f"UserID: {user.id}\n"
+        f"ФИО: {fio}\n"
+        f"Время: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')}"
+    )
+    
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as http:
         if report_type == "text":
             if not text or not text.strip():

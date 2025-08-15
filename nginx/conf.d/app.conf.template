@@ -3,27 +3,38 @@ server {
     listen [::]:80;
     server_name ${DOMAIN};
 
-    # ACME challenge (certbot)
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
     }
 
-    # Всё остальное редиректим на https
     location / {
         return 301 https://$host$request_uri;
     }
 }
 
 server {
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
+    listen 443 ssl;
+    listen [::]:443 ssl;
     server_name ${DOMAIN};
 
+    # TLS
     ssl_certificate     /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    # API
+    client_max_body_size 50m;
+
+    # Точная прокидка /api/health -> /health в API (страховка)
+    location = /api/health {
+        proxy_pass http://api:8000/health;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Общий префикс /api/ -> API (ВАЖНО: без хвостового слэша!)
     location /api/ {
         proxy_pass http://api:8000;
         proxy_http_version 1.1;
@@ -33,7 +44,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # Webhook бота (если BOT_MODE=webhook)
+    # Webhook бота
     location /telegram/webhook {
         proxy_pass http://bot:8081/telegram/webhook;
         proxy_set_header Host $host;
